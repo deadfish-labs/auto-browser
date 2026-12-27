@@ -31,6 +31,7 @@ from ..page_read import PageRead
 from ..request_gate import RequestGateUnavailable, navigation_blocked_error, stopped_by_gate
 from ..request_gates import CHROME_ERROR_SCHEME
 from .session_creation import SessionCreation, new_session_id
+from .shared_session import shared_mode
 
 if TYPE_CHECKING:
     from ...browser_manager import BrowserSession
@@ -358,6 +359,9 @@ class BrowserSessionService(SessionCreation):
         except TimeoutError:
             tool_call_effect_started()
             logger.warning("session %s is busy; closing its browser context so it can be closed", session.id)
+        if shared_mode(self.manager):
+            # The context is the profile every agent and the person use: a session never closes it.
+            return False
         await self._teardown_step(session.id, "close a stuck browser context", session.context.close)
         try:
             await asyncio.wait_for(session.lock.acquire(), timeout=CLOSE_LOCK_WAIT_SECONDS)
@@ -385,7 +389,8 @@ class BrowserSessionService(SessionCreation):
         # The window-birth watcher is per-browser and shared with other sessions on it; drop only this
         # session's context mapping (the watcher itself is released with its browser).
         self.manager.window_births.forget_session(session)
-        await self._teardown_step(session.id, "close browser context", session.context.close, failed_steps)
+        if not shared_mode(self.manager):
+            await self._teardown_step(session.id, "close browser context", session.context.close, failed_steps)
         if session.browser is not None and session.owns_browser:
             if not await self._close_owned_browser(session.browser, session.id):
                 failed_steps.append("close isolated browser")

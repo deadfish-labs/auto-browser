@@ -43,6 +43,7 @@ from .browser.services import (
     BrowserWitnessService,
 )
 from .browser.services.observation import ShareFrame
+from .browser.services.shared_session import SharedSessionService, shared_mode
 from .browser.window_births import WindowBirths
 from .config import Settings
 from .downloads import DownloadCaptureService
@@ -62,6 +63,7 @@ from .session_isolation import DockerBrowserNodeProvisioner, IsolatedBrowserRunt
 from .session_ownership import as_system
 from .session_store import DurableSessionStore
 from .session_tunnel import IsolatedSessionTunnel, IsolatedSessionTunnelBroker
+from .tab_scope import install_per_tab_fields
 from .url_safety import browser_equivalent_url
 from .utils import error_text, error_text_for_log, quoted_for_log, spawn_background_task
 from .witness import (
@@ -175,6 +177,9 @@ class BrowserSession:
     closing: bool = False
 
 
+install_per_tab_fields(BrowserSession)
+
+
 SessionCreatedHook = Callable[[str, Page], Awaitable[None]]
 SessionClosedHook = Callable[[str], Awaitable[None]]
 # Undoes what the created hook registered when create_session fails after it ran.
@@ -228,6 +233,7 @@ class BrowserManager:
         self.auth_profiles = BrowserAuthProfileService(self)
         self.bot_challenge = BrowserBotChallengeService()
         self.tabs = BrowserTabService(self)
+        self.shared = SharedSessionService(self)
         self.uploads = BrowserUploadService(self)
         self.observation = BrowserObservationService(self)
         self.session_lifecycle = BrowserSessionService(self)
@@ -341,11 +347,14 @@ class BrowserManager:
         self.playwright = await async_playwright().start()
         await self.tunnel_broker.startup()
         await self.runtime_provisioner.startup()
-        if self.settings.session_isolation_mode == "shared_browser_node" and self.settings.connect_at_startup:
+        if shared_mode(self):
+            await self.shared.start()
+        elif self.settings.session_isolation_mode == "shared_browser_node" and self.settings.connect_at_startup:
             await self.ensure_browser()
 
     async def shutdown(self) -> None:
         logger.info("shutting down browser manager")
+        await self.shared.stop()
         # Records still being written behind cancelled actions (the job queue's shutdown cancels its jobs) finish
         # before the loop ends, which would cut them short; bounded, and what is left is logged.
         await drain_unfinished_records()
@@ -416,6 +425,18 @@ class BrowserManager:
         totp_secret: str | None = None,
         totp_hosts: list[str] | None = None,
     ) -> dict[str, Any]:
+        if self.shared.enabled:
+            return await self.shared.create(
+                start_url=start_url,
+                storage_state_path=storage_state_path,
+                auth_profile=auth_profile,
+                memory_profile=memory_profile,
+                proxy_persona=proxy_persona,
+                proxy_server=request_proxy_server,
+                user_agent=user_agent,
+                protection_mode=protection_mode,
+                totp_secret=totp_secret,
+            )
         return await self.session_lifecycle.create(
             name=name,
             start_url=start_url,
@@ -456,6 +477,8 @@ class BrowserManager:
         return await self.session_lifecycle.get_summary(session_id)
 
     async def close_session(self, session_id: str, *, reason: str | None = None) -> dict[str, Any]:
+        if self.shared.enabled:
+            self.shared.refuse_close()
         return await self.session_lifecycle.close(session_id, reason=reason)
 
     async def fork_session(
@@ -506,7 +529,8 @@ class BrowserManager:
         status: SessionStatus = "active",
         live: bool = True,
     ) -> dict[str, Any]:
-        return await self.session_lifecycle.summary(session, status=status, live=live)
+        summary = await self.session_lifecycle.summary(session, status=status, live=live)
+        return {**summary, "shared": True} if self.shared.enabled else summary
 
     async def _persist_session(self, session: BrowserSession, *, status: SessionStatus) -> None:
         await self.session_lifecycle.persist(session, status=status)
@@ -788,6 +812,8 @@ class BrowserManager:
         await self.actions.settle(page)
 
     async def _check_bot_challenge(self, session: BrowserSession) -> dict[str, Any] | None:
+        if self.shared.challenge_was_solved():
+            return None
         try:
             read = start_read(self, session)
         except PermissionError:
@@ -1028,7 +1054,9 @@ class BrowserManager:
     def _open_page_counts(self, session: BrowserSession, *, besides: Any = None) -> bool:
         """Whether an open page of the session, other than ``besides``, counts for it (_session_has_refused_page)."""
         return any(
-            page is not besides and (self._url_off_list(page.url) or self.page_provenance.counts_for_its_session(page))
+            page is not besides
+            and not self.shared.being_opened(page)
+            and (self._url_off_list(page.url) or self.page_provenance.counts_for_its_session(page))
             for page in self.tabs.pages(session)
         )
 
@@ -1095,6 +1123,8 @@ class BrowserManager:
         return await self.tabs.list(session_id)
 
     async def open_tab(self, session_id: str, url: str | None, activate: bool) -> dict[str, Any]:
+        if self.shared.enabled:
+            return await self.shared.open_tab(session_id, url)
         return await self.tabs.open(session_id, url, activate)
 
     async def activate_tab(self, session_id: str, index: int) -> dict[str, Any]:

@@ -54,6 +54,7 @@ if TYPE_CHECKING:
 
     from .pii_scrub import PiiScrubber
 from . import pii_secret_fields
+from .tab_scope import current_tab_id
 from .utils import UTC, error_text_for_log, quoted_for_log, spawn_background_task
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,7 @@ class NetworkInspector:
         url_refused: Callable[[str], bool] | None = None,
         page_refused: Callable[[Any], bool] | None = None,
         session_refused: Callable[[], bool] | None = None,
+        tab_id_of_request: Callable[[Any], Awaitable[str | None]] | None = None,
     ):
         self.session_id = session_id
         self.max_entries = max_entries
@@ -100,6 +102,8 @@ class NetworkInspector:
         self.url_refused = url_refused
         self.page_refused = page_refused
         self.session_refused = session_refused
+        # Which tab made a request, in a shared session: an agent is shown its own tab's requests only.
+        self.tab_id_of_request = tab_id_of_request
 
         self._log: deque[dict[str, Any]] = deque(maxlen=max_entries)
         # request_id → partial entry. A request its document still had in flight when the page navigated
@@ -142,12 +146,17 @@ class NetworkInspector:
         """Return captured network entries, most recent first. A limit at or below zero returns none."""
         if limit <= 0:
             return []
-        items = list(self._log)
+        items = self._shown()
         if method:
             items = [e for e in items if e.get("method", "").upper() == method.upper()]
         if url_contains:
             items = [e for e in items if url_contains in e.get("url", "")]
         return list(reversed(items))[:limit]
+
+    def _shown(self) -> list[dict[str, Any]]:
+        if self.tab_id_of_request is None:
+            return list(self._log)
+        return [entry for entry in self._log if entry["tab_id"] is not None and entry["tab_id"] == current_tab_id()]
 
     async def _flush_pending(self) -> None:
         """Move all pending entries into the log as failed — called on detach."""
@@ -165,7 +174,7 @@ class NetworkInspector:
         self._pending.clear()
 
     def summary(self) -> dict[str, Any]:
-        items = list(self._log)
+        items = self._shown()
         return {
             "total": len(items),
             "failed": sum(1 for e in items if e.get("failed")),
@@ -296,6 +305,8 @@ class NetworkInspector:
             }
             if refused:
                 entry["withheld"] = WITHHELD
+            if self.tab_id_of_request is not None:
+                entry["tab_id"] = None
 
             # Store request ID on the Playwright Request object for cross-referencing
             try:
@@ -317,6 +328,9 @@ class NetworkInspector:
                     self._log.append(stale)
                     untracked.append(stale)
                 self._pending[req_id] = entry
+            if self.tab_id_of_request is not None:
+                # After it is tracked: the first read of a tab's id asks the browser.
+                entry["tab_id"] = await self.tab_id_of_request(request)
             # Logged like any finished entry, so hooks see it like one.
             for stale in untracked:
                 await self._fire_hooks(stale)

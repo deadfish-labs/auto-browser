@@ -18,6 +18,7 @@ from typing import Any, TypeVar
 
 from ..approval_execution import tool_call_effect_started
 from ..browser_scripts import cap_title
+from ..tab_scope import refuse_held_tab
 
 T = TypeVar("T")
 
@@ -116,6 +117,7 @@ async def locked_read(manager: Any, session: Any) -> AsyncIterator[PageRead]:
     except TimeoutError:
         raise SessionBusyError(SESSION_BUSY_DETAIL) from None
     try:
+        refuse_held_tab()
         tool_call_effect_started()
         read = start_read(manager, session)
         try:

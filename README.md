@@ -325,6 +325,7 @@ For deployment details, hosted Witness notes, CLI auth modes, and reverse-SSH gu
 - [`docs/deployment.md`](./docs/deployment.md)
 - [`docs/production-hardening.md`](./docs/production-hardening.md)
 - [`docs/session-isolation-audit.md`](./docs/session-isolation-audit.md): what each isolation mode does and does not separate
+- [`docs/shared-session.md`](./docs/shared-session.md): one browser profile for many agents and a person at once
 
 ## Architecture at a Glance
 

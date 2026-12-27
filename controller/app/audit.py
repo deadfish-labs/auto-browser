@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from .models import AuditEvent, OperatorIdentity
 from .sqlite_utils import connect_sqlite
+from .tab_scope import current_tab_id
 from .utils import atomic_write_text, error_text_for_log, utc_now, without_lone_surrogates
 
 logger = logging.getLogger(__name__)
@@ -345,6 +346,9 @@ class AuditStore:
         operator: OperatorIdentity | None = None,
         details: dict | None = None,
     ) -> AuditEvent:
+        tab_id = current_tab_id()
+        if tab_id is not None:
+            details = {**(details or {}), "tab_id": tab_id}
         async with self._lock:
             event = AuditEvent(
                 id=uuid4().hex[:12],

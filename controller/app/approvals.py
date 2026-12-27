@@ -59,6 +59,7 @@ from .models import (
     BrowserActionDecision,
 )
 from .session_ownership import as_system, may_use, verified_operator
+from .tab_scope import current_tab_id
 from .utils import UTC, error_text_for_log, utc_now
 
 logger = logging.getLogger(__name__)
@@ -744,6 +745,7 @@ class ApprovalStore:
                 owner=owner,
                 origin=origin,
                 field_read=field_read,
+                tab_id=current_tab_id(),
             )
             if arguments is not None:
                 approval.arguments_size = len(arguments)
@@ -996,6 +998,8 @@ class ApprovalStore:
         # approval that does not exist, as the listing does.
         if session_id == CONTROLLER_SCOPE and not may_use(approval.owner):
             raise KeyError(approval_id)
+        if approval.tab_id != current_tab_id():
+            raise PermissionError(f"approval {approval_id} is for {approval.tab_id or 'no tab'}, not for this tab")
         if approval.kind != kind:
             raise PermissionError(f"approval {approval_id} does not cover {kind}")
         if approval.origin != origin:
@@ -1357,6 +1361,8 @@ class ApprovalStore:
             # joining another operator's would hand them its decision, and hand
             # the other operator a request they never made.
             if session_id == CONTROLLER_SCOPE and approval.owner != owner:
+                continue
+            if approval.tab_id != current_tab_id():
                 continue
             if approval.kind == kind and approval.origin == origin and self._actions_match(approval.action, action):
                 return approval

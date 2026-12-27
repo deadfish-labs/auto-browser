@@ -253,6 +253,8 @@ def shown_approval(approval: ApprovalRecord) -> dict[str, Any]:
     shown = approval.model_dump()
     if approval.controller_reason is None:
         shown.pop("controller_reason")
+    if approval.tab_id is None:
+        shown.pop("tab_id")
     hidden = _hidden_text(approval.action, approval.field_read)
     if hidden is not None and shown["action"]["text"] is not None:
         shown["action"]["text"] = hidden

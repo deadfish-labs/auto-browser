@@ -340,7 +340,10 @@ class BrowserApprovalService:
         # claims the kinds the runtime requires, so a governed `write` approval
         # executed through this endpoint was never consumed and ran again on
         # every call.
-        async with held_for_execution(self.manager.approvals, approval.id, may_give_back=True):
+        async with (
+            self.manager.shared.for_approval(approval),
+            held_for_execution(self.manager.approvals, approval.id, may_give_back=True),
+        ):
             if decision.action == "upload":
                 execution = await self.manager.upload(
                     approval.session_id,

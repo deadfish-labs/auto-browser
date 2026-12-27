@@ -29,6 +29,7 @@ from ...session_ownership import may_use, verified_operator
 from ...url_safety import refuse_ambiguous_host, refuse_another_navigation_host
 from ...utils import UTC, error_text_for_log, quoted_for_log, run_to_completion
 from ..request_gate import RequestGateUnavailable
+from .shared_session import shared_mode
 
 if TYPE_CHECKING:
     from playwright.async_api import Browser, BrowserContext
@@ -335,14 +336,15 @@ class SessionCreation:
                 context_kwargs["user_agent"] = effective_ua
             # Before the first context: no session runs on a browser without its pre-request gate.
             gate = await self.manager.request_gates.require(browser)
-            context = await browser.new_context(**context_kwargs)
+            shared = shared_mode(self.manager)
+            context = browser.contexts[0] if shared else await browser.new_context(**context_kwargs)
             if self.manager.settings.enable_tracing:
                 await context.tracing.start(screenshots=True, snapshots=True, sources=False)
 
             # On the context, before the first page exists: set on the first page
             # alone, tabs opened later and popups waited Playwright's 30 s default.
             context.set_default_timeout(self.manager.settings.action_timeout_ms)
-            page = await context.new_page()
+            page = context.pages[0] if shared and context.pages else await context.new_page()
             if gate is not None:
                 # Owned from the first page, before anything navigates: its popups and tabs inherit it.
                 gate_context_id = await gate.register_context(context, page)
@@ -385,6 +387,9 @@ class SessionCreation:
             if source_path is not None:
                 session.last_auth_state_path = source_path
             self.manager._attach_page_listeners(page, session)
+            if shared:
+                for other in context.pages:
+                    self.manager._attach_page_listeners(other, session)
             if hasattr(context, "on"):
                 self.manager.diagnostics.watch_context(context, session)
                 # Judge this session's windows by their CDP target birth (runs with the gate off too).
@@ -400,6 +405,7 @@ class SessionCreation:
                     url_refused=self.manager._url_off_list,
                     page_refused=self.manager._page_refused,
                     session_refused=lambda: self.manager._session_has_refused_page(session),
+                    tab_id_of_request=self.manager.shared.tab_id_of_request if shared else None,
                 )
                 # The context, not the first page: attached to the page, the
                 # log missed every popup and tab opened later, and recorded
@@ -710,7 +716,7 @@ class SessionCreation:
                 "release the session tunnel of a failed create",
                 lambda: self.manager.tunnel_broker.release(tunnel),
             )
-        if context is not None:
+        if context is not None and not shared_mode(self.manager):
             await self._teardown_step(session_id, "close the browser context of a failed create", context.close)
         if browser is not None and runtime is not None:
             await self._close_owned_browser(browser, session_id)

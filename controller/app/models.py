@@ -663,6 +663,8 @@ class ApprovalRecord(BaseModel):
     #   before 1.18.0 and does not say. The next read that answers settles it.
     # Any other approval leaves it "unread", and nothing of it is hidden for that.
     field_read: ApprovalFieldRead = "unread"
+    # The tab it was asked for in a shared session, the only one it may run in; None in any other session.
+    tab_id: str | None = None
 
 
 class ApprovalDecisionRequest(StrictInputModel):

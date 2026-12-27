@@ -13,6 +13,7 @@ from ...utils import error_text_for_log
 from ..page_provenance import CLOSED_PAGE_GRACE_SECONDS
 from ..request_gate import block_summary, navigation_blocked_error, stopped_by_gate
 from ..request_gates import CHROME_ERROR_SCHEME
+from .shared_session import shared_mode
 
 if TYPE_CHECKING:
     from playwright.async_api import Page
@@ -91,7 +92,10 @@ class BrowserTabService:
             gates = self.manager.request_gates
             # Before the tab exists: on a lost gate its navigation would go out unjudged.
             gates.assert_live(session)
-            new_page = await session.context.new_page()
+            if shared_mode(self.manager):
+                new_page = await self.manager.shared.new_background_page(session)
+            else:
+                new_page = await session.context.new_page()
             # The browser's request sequence before the tab navigates: a block after it on this page is its own.
             blocked_before = gates.mark(session.browser)
             # Reported by the context like a popup, but with no opener to judge it.
@@ -148,12 +152,15 @@ class BrowserTabService:
             pages = self.pages(session)
             new_index = pages.index(new_page) if new_page in pages else len(pages) - 1
             await self.manager._persist_session_after_action(session, "open_tab")
-            return {
+            opened = {
                 "index": new_index,
                 "activated": activate,
                 "session": await self.manager._session_summary(session),
                 "tabs": await self.summaries(session),
             }
+            if shared_mode(self.manager):
+                opened["tab_id"] = opened["tabs"][new_index]["tab_id"]
+            return opened
 
     async def activate(self, session_id: str, index: int) -> dict[str, Any]:
         session = await self.manager.get_session(session_id)
@@ -200,10 +207,12 @@ class BrowserTabService:
                 "tabs": await self.summaries(session),
             }
 
-    async def close(self, session_id: str, index: int) -> dict[str, Any]:
+    async def close(self, session_id: str, index: int = 0, *, page: "Page | None" = None) -> dict[str, Any]:
         session = await self.manager.get_session(session_id)
         async with session.lock:
             pages = self.pages(session)
+            if page is not None:
+                index = pages.index(page) if page in pages else -1
             if index < 0 or index >= len(pages):
                 raise ValueError(f"Unknown tab index: {index}")
             if len(pages) == 1:
@@ -227,7 +236,7 @@ class BrowserTabService:
                     remaining[preferred],
                 )
                 self.manager._attach_page_listeners(session.page, session)
-                if hasattr(session.page, "bring_to_front"):
+                if hasattr(session.page, "bring_to_front") and not shared_mode(self.manager):
                     await session.page.bring_to_front()
                 await self.manager._settle(session.page)
             await self.manager._persist_session_after_action(session, "close_tab")
@@ -273,6 +282,8 @@ class BrowserTabService:
             }
             for index, (page, title) in enumerate(zip(pages, titles))
         ]
+        if shared_mode(self.manager):
+            await self.manager.shared.describe(tabs, pages, session)
         gates = getattr(self.manager, "request_gates", None)
         for tab, page in zip(tabs, pages):
             # A tab listed on Chrome's error page: say what the pre-request gate stopped, while that block is the
