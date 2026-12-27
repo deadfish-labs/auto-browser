@@ -293,6 +293,9 @@ class Settings(BaseSettings):
     connect_retry_delay_seconds: float = Field(1.0, alias="CONNECT_RETRY_DELAY_SECONDS")
     max_sessions: int = Field(1, alias="MAX_SESSIONS")
     require_approval_for_uploads: bool = Field(True, alias="REQUIRE_APPROVAL_FOR_UPLOADS")
+    # False: an action classed post, payment, account_change or destructive asks for no approval, in a click, a
+    # type or an MCP tool call, governed or not. Governed "write" and "upload" approvals are not changed by it.
+    require_approval_for_actions: bool = Field(True, alias="REQUIRE_APPROVAL_FOR_ACTIONS")
     approval_ttl_minutes: int = Field(15, alias="APPROVAL_TTL_MINUTES")
     # Days a decided approval (approved, rejected or executed) is kept after its decision; then its record is
     # deleted, at startup and in each maintenance sweep (ApprovalStore.prune_decided). 0 keeps them all.
