@@ -36,6 +36,14 @@ _SENTENCES = (
 )
 
 
+# In a shared session only, which is the one that serves browser.open_tab (SHARED_SESSION).
+_SHARED_SESSION = (
+    "Other agents and a person use this browser at the same time, with the same logins: work in a tab of your own. "
+    "browser.open_tab returns its tab_id, which every other tool takes; browser.list_tabs shows the tabs and who is in "
+    "them; call browser.release_tab when you are done."
+)
+
+
 def _names_served(text: str, served: Collection[str]) -> bool:
     return all(name in served for name in _TOOL_NAME.findall(text))
 
@@ -55,6 +63,8 @@ def server_instructions(served: Collection[str]) -> str:
                 sentences.append(f"To read content, use {_english_list(readers)}.")
         elif _names_served(sentence, served):
             sentences.append(sentence)
+    if "browser.open_tab" in served:
+        sentences.insert(1, _SHARED_SESSION)
     return " ".join(sentences)
 
 

@@ -7,7 +7,9 @@ import logging
 import mimetypes
 import shutil
 import weakref
+from contextlib import nullcontext
 from datetime import datetime
+from functools import partial
 from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -19,11 +21,13 @@ from ...action_errors import SessionNotFoundError
 from ...downloads import DownloadCaptureService
 from ...network_inspector import scrub_url
 from ...pii_scrub import PiiScrubber
+from ...tab_scope import on_tab
 from ...utils import UTC, error_text, error_text_for_log, quoted_for_log, spawn_background_task
 from ..page_provenance import is_http, redirect_chain
 from ..page_read import REFUSED_NETWORK_LOG_DETAIL, locked_read
 from ..window_births import BirthVerdict
 from .observation import _scrub_disclosure
+from .shared_session import shared_mode
 
 logger = logging.getLogger(__name__)
 
@@ -279,6 +283,8 @@ class BrowserDiagnosticsService:
     def _on_popup(self, session: "BrowserSession", opener: "Page", popup: "Page") -> None:
         # The opener as it is when the popup opens: it can clear its own taint, or close,
         # before any later look at it, and the popup holds what it wrote either way.
+        if shared_mode(self.manager):
+            self.manager.shared.popup_opened(opener, popup)
         births = self.manager.window_births
         if births.holds_refused(session):
             # The session's window-birth watcher is lost and not replaced yet: this window's birth was never
@@ -384,9 +390,20 @@ class BrowserDiagnosticsService:
             return
         session.attached_pages.add(page)
 
-        page.on("pageerror", lambda error: self._keep_output(page, session.page_errors, error_text(error)))
+        # In a shared session the page's output is its own tab's, not every agent's.
+        own = partial(on_tab, self.manager.shared.tab_of(page)) if shared_mode(self.manager) else nullcontext
+
+        def failed(request: Any) -> None:
+            with own():
+                self._record_request_failure(session, page, request)
+
+        def errored(error: Any) -> None:
+            with own():
+                self._keep_output(page, session.page_errors, error_text(error))
+
+        page.on("pageerror", errored)
         page.on("request", lambda request: self._on_request_started(session, page, request))
-        page.on("requestfailed", lambda request: self._record_request_failure(session, page, request))
+        page.on("requestfailed", failed)
         page.on("response", lambda response: self._on_response(page, response))
         page.on("download", lambda download: self._on_download(session, page, download))
         page.on("popup", lambda popup: self._on_popup(session, page, popup))
@@ -403,7 +420,9 @@ class BrowserDiagnosticsService:
         page = message.page
         if page not in session.attached_pages:
             return
-        self._keep_output(page, session.console_messages, console_entry(message))
+        own = on_tab(self.manager.shared.tab_of(page)) if shared_mode(self.manager) else nullcontext()
+        with own:
+            self._keep_output(page, session.console_messages, console_entry(message))
 
     def _keep_output(self, page: "Page", items: list[Any], value: Any) -> None:
         """Keep a console message or page error, unless ALLOWED_HOSTS refuses its page (_page_refused).

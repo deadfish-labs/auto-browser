@@ -13,6 +13,7 @@ from ..admin_operators import ADMIN_OPERATOR_REQUIRED, AdminOperatorRequired, re
 from ..approvals import CONTROLLER_SCOPE
 from ..auth_policy import is_bearer_exempt_path
 from ..browser.page_provenance import CLOSED_PAGE_GRACE_SECONDS
+from ..browser.services.shared_session import shared_mode
 from ..browser.services.tabs import REFUSED_BY_ANOTHER_TAB_MESSAGE, REFUSED_TAB_MESSAGE, UNJUDGED_TAB_MESSAGE
 from ..cron_service import CronStoreUnreadableError
 from ..middleware.http import _route_path
@@ -50,6 +51,22 @@ def is_http_link(url: object) -> bool:
 
 
 async def require_session_access(request: Request) -> None:
+    """The session check of every route, then a shared session's rules (its tab, its person)."""
+    await _require_session_access(request)
+    manager = getattr(request.app.state, "browser_manager", None)
+    route = getattr(request.scope.get("route"), "path", None)
+    # The takeover link has a check of its own, and names no tab.
+    if manager is not None and shared_mode(manager) and route != TAKEOVER_LINK_ROUTE:
+        await manager.shared.guard_request(
+            method=request.method,
+            route=route,
+            session_id=request.path_params.get("session_id"),
+            tab_id=request.headers.get("X-Tab-Id") or request.query_params.get("tab_id"),
+            takeover_token=request.headers.get("X-Takeover-Token"),
+        )
+
+
+async def _require_session_access(request: Request) -> None:
     """Refuse another operator's session on every route that names one.
 
     Installed app-wide (app_factory), so routes that read a session's files

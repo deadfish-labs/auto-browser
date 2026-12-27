@@ -503,6 +503,11 @@ class Settings(BaseSettings):
 
     # CDP attach mode — connect to an already-running Chrome instance
     cdp_connect_url: str | None = Field(None, alias="CDP_CONNECT_URL", repr=False)
+    # One permanent session on that Chrome's own profile, for many agents and a person at once: each call names its
+    # tab (tab_id). See docs/shared-session.md.
+    shared_session: bool = Field(False, alias="SHARED_SESSION")
+    # An agent's tab is free for the others once it has not used it for this long.
+    shared_session_idle_seconds: int = Field(300, alias="SHARED_SESSION_IDLE_SECONDS", ge=10)
     # The operator's declaration that the Chrome reached over CDP (CDP_CONNECT_URL, browser.cdp_attach) was
     # started with --disable-features=BlockOriginHeaderModificationOnRedirect,AvoidCorsURLLoaderRestartOnRedirect
     # (request_gate.REDIRECT_ORIGIN_SWITCH). Without the first, older Chrome fails a cross-origin POST redirect the
@@ -591,6 +596,24 @@ class Settings(BaseSettings):
                     "unset HUMAN_LIKE_INPUT or set it to false."
                 )
             self.human_like_input = False
+        return self
+
+    @model_validator(mode="after")
+    def _check_shared_session(self) -> "Settings":
+        if not self.shared_session:
+            return self
+        if not self.cdp_connect_url:
+            raise ValueError("SHARED_SESSION=true needs CDP_CONNECT_URL: the Chrome whose profile is the session")
+        if self.session_isolation_mode != "shared_browser_node":
+            raise ValueError("SHARED_SESSION=true cannot be combined with SESSION_ISOLATION_MODE=docker_ephemeral")
+        if self.agent_identity:
+            raise ValueError("SHARED_SESSION=true cannot be combined with AGENT_IDENTITY: start that Chrome with it")
+        if self.enable_tracing:
+            raise ValueError("SHARED_SESSION=true cannot be combined with ENABLE_TRACING: a trace records every tab")
+        if "human_like_input" in self.model_fields_set and self.human_like_input:
+            raise ValueError("SHARED_SESSION=true cannot be combined with HUMAN_LIKE_INPUT=true")
+        # The pointer's curve takes one browser frame a step, and a tab that is not on the screen gets few.
+        self.human_like_input = False
         return self
 
     @field_validator("stealth_enabled", "stealth_profile", "user_agent_pool", mode="before")

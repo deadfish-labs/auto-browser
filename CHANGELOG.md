@@ -4,6 +4,13 @@ All notable changes to auto-browser are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **`SHARED_SESSION`.** With `SHARED_SESSION=true` and `CDP_CONNECT_URL`, the controller serves one permanent session on
+  that Chrome's own profile, for many agents and a person at once. Every page tool takes a `tab_id`, a tab belongs to
+  the agent working in it until it is released or idle, and a person can take one tab while the others go on. Off by
+  default. See `docs/shared-session.md`.
+
 ## [1.20.0] — 2026-12-18
 
 A minor release over 1.19.2. Removes the optional browser presentation overrides and adds `HUMAN_LIKE_INPUT` and `AGENT_IDENTITY` settings, along with site-specific metadata cleanups and controller dependency updates. Update the controller and browser-node images together; all packages move to `1.20.0`, with the client, LangChain, and MCP bridge packages changing only in version (and the MCP metapackage's matching `auto-browser-client>=1.20.0` floor).

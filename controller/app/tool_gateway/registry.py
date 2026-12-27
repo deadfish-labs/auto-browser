@@ -28,6 +28,14 @@ _GOVERNED_CALL_ARGUMENTS: dict[str, dict[str, Any]] = {
     },
 }
 
+TAB_ARGUMENT: dict[str, Any] = {
+    "type": "string",
+    "description": (
+        "The tab to work in, from browser.list_tabs or browser.open_tab. The tab is yours from then on, until you "
+        "call browser.release_tab or leave it idle."
+    ),
+}
+
 # Tools that queue an agent step or run: its request carries its own workflow_profile (McpToolGateway._call_tool).
 QUEUE_TOOLS = frozenset({"browser.queue_agent_run", "browser.queue_agent_step"})
 # They have no governed kind, and the gateway acts on a top-level workflow_profile for them all the same: it refuses
@@ -139,6 +147,8 @@ class ToolSpec:
     destructive_hint: bool | None = None
     idempotent_hint: bool | None = None
     open_world_hint: bool | None = None
+    # Works in the tab its tab_id names, in a shared session (packs/shared_session.py).
+    takes_tab: bool = False
 
     def annotations(self) -> dict[str, bool]:
         read_only = self._read_only_hint()
@@ -206,6 +216,11 @@ class ToolRegistry:
         if self._tools.pop(name, None) is not None:
             self._descriptor_cache_json = None
 
+    def forget(self, name: str) -> None:
+        """Unregister a tool no selection can serve, so its error does not name a pack to enable."""
+        self._withheld.pop(name, None)
+        self.unregister(name)
+
     @property
     def tools(self) -> dict[str, ToolSpec]:
         return self._tools
@@ -238,6 +253,9 @@ def _advertised_schema(spec: ToolSpec) -> dict[str, Any]:
     its workflow_profile, in a deep copy, never the model's own dict (pydantic may hand the same one back to the next
     caller)."""
     schema = copy.deepcopy(spec.input_model.model_json_schema())
+    if spec.takes_tab:
+        schema.setdefault("properties", {})["tab_id"] = dict(TAB_ARGUMENT)
+        schema["required"] = [*schema.get("required", []), "tab_id"]
     if spec.governed_kind is not None:
         added = _GOVERNED_CALL_ARGUMENTS
     elif spec.name in QUEUE_TOOLS:

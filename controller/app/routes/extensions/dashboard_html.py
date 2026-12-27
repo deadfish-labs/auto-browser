@@ -444,7 +444,49 @@ async function loadSessions() {
     else actionCell.textContent = '—';
     row.appendChild(actionCell);
     tbody.appendChild(row);
+    if (s.shared) loadSharedTabs(row, fullId, note);
   });
+}
+
+// A shared session's tabs, a row each under the session: who works in it, and the person's button. The person proves
+// they are not an agent with the takeover token, as for a takeover link.
+async function loadSharedTabs(after, sessionId, note) {
+  const path = `/sessions/${encodeURIComponent(sessionId)}/tabs`;
+  let tabs;
+  try {
+    tabs = await api(path);
+  } catch (err) {
+    showTakeoverNote(note, `Could not load the tabs: ${err.message}`);
+    return;
+  }
+  if (!after.isConnected) return;
+  const rows = tabs.map((tab) => {
+    const row = document.createElement('tr');
+    appendCell(row, tab.tab_id, {className: 'mono'});
+    appendCell(row, tab.title);
+    appendCell(row, tab.held ? 'waits for a person' : (tab.in_use_by ? 'in use' : 'free'));
+    appendCell(row, tab.in_use_by);
+    appendCell(row, tab.held ? `${asText(tab.url, '')} (${tab.held})` : tab.url, {className: 'mono', maxWidth: '200px'});
+    const verb = tab.held ? 'give-back' : 'take';
+    const label = tab.held ? 'Give it back' : 'I take this tab';
+    const act = () => sharedTabAction(`${path}/${encodeURIComponent(tab.tab_id)}/${verb}`, note);
+    appendNodeCell(row, jobActionButton(label, 'btn btn-primary btn-sm', act));
+    return row;
+  });
+  after.after(...rows);
+}
+async function sharedTabAction(path, note) {
+  const token = takeoverToken();
+  if (!token) return;
+  try {
+    const result = await (await apiResponse(path, {method: 'POST', headers: {'X-Takeover-Token': token}})).json();
+    const busy = result.running_action_ended === false ? ' An action of its agent is still running.' : '';
+    showTakeoverNote(note, result.held ? `${result.tab_id} is yours.${busy}` : `${result.tab_id} is free for agents.`);
+  } catch (err) {
+    if (err.status === 403) sessionStorage.removeItem(TAKEOVER_TOKEN_KEY);
+    showTakeoverNote(note, `Could not do that: ${err.message}`);
+  }
+  loadSessions();
 }
 
 // The takeover token: a second secret, held by the person and never by agents, that
@@ -903,7 +945,7 @@ const approvalCells = (a) => {
   return [
     [formatEventTime(a.created_at), 'mono'],
     [asText(a.id, ''), 'mono'],
-    [asText(a.session_id, '').slice(0, 12), 'mono'],
+    [asText(a.session_id, '').slice(0, 12) + (a.tab_id ? ` ${a.tab_id}` : ''), 'mono'],
     [a.kind, undefined],
     [describeAction(a.action, a.origin, undefined, a.field_read), 'mono wrap'],
     [shownText(a.reason), 'wrap'],

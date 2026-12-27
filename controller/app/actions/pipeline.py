@@ -20,6 +20,7 @@ from ..action_errors import (
 from ..action_records import wait_for_pending_record, write_record
 from ..approvals import ApprovalRefusal, effect_started, held_status, refused_before_effect
 from ..browser.request_gate import UNATTRIBUTED_STOP, block_summary, stopped_by_gate
+from ..tab_scope import refuse_held_tab
 from ..utils import error_text, error_text_for_log, quoted_for_log, spawn_background_task, utc_now
 from ..witness import WITNESS_POLICY_BLOCKED, WitnessApproval
 
@@ -134,6 +135,7 @@ class BrowserActionPipeline:
                 # recorded reason, rather than run on a closed context.
                 await context.manager.get_session(context.session.id)
                 raise SessionNotFoundError(context.session.id, status="closed")
+            refuse_held_tab(context.action_name)
             gates = getattr(context.manager, "request_gates", None)
             if gates is not None:
                 # Nothing the action does (its snapshot, its effect) starts on a lost gate.

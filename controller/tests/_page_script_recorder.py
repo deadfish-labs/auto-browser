@@ -82,6 +82,7 @@ OTHER_DEVTOOLS_METHODS = frozenset(
         "Page.createIsolatedWorld",
         "Page.getFrameTree",
         "Page.getLayoutMetrics",
+        "Page.startScreencast",
         "Performance.getMetrics",
         "Runtime.releaseObjectGroup",
         "Target.attachToTarget",

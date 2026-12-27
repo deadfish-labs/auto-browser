@@ -17,6 +17,7 @@ from ..api_token import TAKEOVER_LINK_UNAVAILABLE_DETAIL
 from ..audit import get_current_operator
 from ..auth_state import AuthStateDecryptError
 from ..browser.services.session_creation import SessionLimitError
+from ..browser.services.shared_session import shared_mode
 from ..browser.services.tabs import TabRefusedByAnotherTabError, TabUnjudgedError
 from ..models import (
     HTTP_URL_SCHEMES,
@@ -66,6 +67,11 @@ TAKEOVER_LINK_REFUSED_DETAIL = "This endpoint needs the takeover token in the X-
 # How long later takeover-link refusals from one source are only counted, and how many sources are remembered at once.
 TAKEOVER_REFUSAL_WINDOW_SECONDS = 60.0
 TAKEOVER_REFUSAL_SOURCES_MAX = 1024
+
+
+def _shared_session_only(manager: Any) -> None:
+    if not shared_mode(manager):
+        raise HTTPException(status_code=409, detail="This controller has no shared session (SHARED_SESSION).")
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,6 +389,19 @@ def create_sessions_router(*, manager: Any, refusal_windows: TakeoverRefusalWind
     async def open_tab(session_id: str, payload: OpenTabRequest) -> dict[str, Any]:
         with typed_route_errors(logger, "open tab failed for session %s", session_id):
             return await manager.open_tab(session_id, payload.url, payload.activate)
+
+    # A person's buttons in a shared session (SharedSessionService.PERSON_ROUTES): the app-wide guard checks who calls.
+    @router.post("/sessions/{session_id}/tabs/{tab_id}/take")
+    async def take_tab(session_id: str, tab_id: str) -> dict[str, Any]:
+        with typed_route_errors(logger, "take tab failed for session %s", session_id):
+            _shared_session_only(manager)
+            return await manager.shared.person_takes(session_id, tab_id)
+
+    @router.post("/sessions/{session_id}/tabs/{tab_id}/give-back")
+    async def give_back_tab(session_id: str, tab_id: str) -> dict[str, Any]:
+        with typed_route_errors(logger, "give back tab failed for session %s", session_id):
+            _shared_session_only(manager)
+            return await manager.shared.person_gives_back(session_id, tab_id)
 
     @router.post("/sessions/{session_id}/actions/navigate")
     async def navigate(session_id: str, payload: NavigateRequest) -> dict[str, Any]:

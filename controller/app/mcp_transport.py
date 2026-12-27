@@ -20,6 +20,7 @@ from . import events as _events
 from .action_errors import SessionNotFoundError
 from .audit import get_current_operator
 from .browser.page_read import bounded, locked_read
+from .browser.services.shared_session import shared_mode
 from .mcp_instructions import server_instructions
 from .models import McpToolCallRequest, OperatorIdentity
 from .safe_json_response import SafeJSONResponse, errors_to_repeat
@@ -377,6 +378,10 @@ class McpHttpTransport:
                 }
             )
 
+        if shared_mode(self.manager):
+            # A shared session is read by tab, with the tools: a resource names no tab.
+            return resources
+
         # Only sessions the caller may use: listing the rest would hand out the ids
         # to subscribe to, and subscribing is validated against this list.
         for session_id, live in list(self.manager.sessions.items()):
@@ -470,6 +475,9 @@ class McpHttpTransport:
         session_id, resource = parts
 
         if self.manager is None:
+            return None
+        if shared_mode(self.manager):
+            # It would read the session's first tab, whoever has it, a person included (_list_resources).
             return None
 
         if resource == "screenshot":

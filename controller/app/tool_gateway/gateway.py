@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Literal, get_args
 
@@ -36,6 +37,7 @@ from ..browser.element_ids import refuse_selector_hint
 from ..browser.page_read import MOVED_DETAIL, PAGE_READ_TIMEOUT_SECONDS, bounded, locked_read, start_read
 from ..browser.request_gate import block_summary
 from ..browser.services.diagnostics import checked_screenshot
+from ..browser.services.shared_session import shared_mode
 from ..browser_sandbox import browser_sandbox_status
 from ..browser_scripts import (
     FIND_ELEMENTS_SELECTOR_SCRIPT,
@@ -124,7 +126,7 @@ from ..tool_inputs import (
 )
 from ..utils import capped_for_log, error_text, error_text_for_log, json_key, json_safe, quoted_for_log
 from .drag import drag_drop
-from .packs import register_all
+from .packs import register_all, shared_session
 from .previews import preview_arguments
 from .registry import QUEUE_TOOLS, ToolRegistry, ToolSpec
 from .selection import withheld_tool_message
@@ -303,6 +305,8 @@ class McpToolGateway:
                     "MCP_TOOL_PACKS adds vision, but no vision model is configured (set ANTHROPIC_API_KEY): "
                     "browser.find_by_vision is not listed"
                 )
+        if shared_mode(manager):
+            shared_session.register(self._registry, self)
         self._tools = self._registry.tools
         logger.info("MCP tools: %s, %d tools listed", self.tool_selection.describe(), len(self._tools))
 
@@ -349,6 +353,7 @@ class McpToolGateway:
 
         try:
             raw_arguments = dict(payload.arguments or {})
+            tab_id = raw_arguments.pop("tab_id", None) if spec.takes_tab else None
             policy_profile = self._pop_policy_profile(spec, raw_arguments)
             policy_approval_id = self._pop_policy_approval_id(spec, raw_arguments)
             if spec.name == "browser.eval_js":
@@ -398,21 +403,23 @@ class McpToolGateway:
             listing_controller = spec.name == "browser.list_approvals" and session_id == CONTROLLER_SCOPE
             if isinstance(session_id, str) and session_id and not listing_controller:
                 await self.manager.ensure_session_accessible(session_id)
-            approval = await self._require_governed_tool_approval(
-                spec,
-                arguments,
-                workflow_profile=policy_profile,
-                approval_id=policy_approval_id,
-            )
-            if approval is None:
-                result = await spec.handler(arguments)
-            else:
-                # Only execute_action's block is a single action call; any other
-                # handler may change the page itself, so its approval is never given back.
-                async with held_for_execution(
-                    self.manager.approvals, approval.id, may_give_back=spec.name == "browser.execute_action"
-                ):
+            tab = self.manager.shared.use(session_id, tab_id, spec.name) if spec.takes_tab else nullcontext()
+            async with tab:
+                approval = await self._require_governed_tool_approval(
+                    spec,
+                    arguments,
+                    workflow_profile=policy_profile,
+                    approval_id=policy_approval_id,
+                )
+                if approval is None:
                     result = await spec.handler(arguments)
+                else:
+                    # Only execute_action's block is a single action call; any other
+                    # handler may change the page itself, so its approval is never given back.
+                    async with held_for_execution(
+                        self.manager.approvals, approval.id, may_give_back=spec.name == "browser.execute_action"
+                    ):
+                        result = await spec.handler(arguments)
             result = shape_mcp_result(spec.name, result, detail=getattr(arguments, "detail", "compact"))
             try:
                 result = json_safe(result)
