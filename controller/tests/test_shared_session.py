@@ -26,6 +26,7 @@ from app.browser.services.shared_session import (
 from app.browser_manager import BrowserManager, BrowserSession
 from app.config import Settings
 from app.mcp_instructions import SERVER_INSTRUCTIONS, server_instructions
+from app.mcp_transport import McpHttpTransport
 from app.session_ownership import as_system
 from app.tab_scope import Tab, current_tab_id, on_tab
 from app.tool_gateway import McpToolGateway
@@ -319,6 +320,29 @@ class ToolTests(unittest.IsolatedAsyncioTestCase):
     def test_agents_are_told_to_open_their_own_tab(self) -> None:
         self.assertNotIn("open_tab", SERVER_INSTRUCTIONS)
         self.assertIn("browser.open_tab returns its tab_id", server_instructions({"browser.open_tab"}))
+
+
+class ResourceTests(unittest.IsolatedAsyncioTestCase):
+    def transport(self, *, shared: bool) -> McpHttpTransport:
+        manager = SimpleNamespace(
+            settings=SimpleNamespace(shared_session=shared),
+            sessions={"shared-1": SimpleNamespace(owner=None)},
+            capture_screenshot=AsyncMock(side_effect=AssertionError("read a tab nobody named")),
+            get_session=AsyncMock(side_effect=AssertionError("read a tab nobody named")),
+        )
+        return McpHttpTransport(
+            tool_gateway=SimpleNamespace(list_tools=lambda: []), server_name="t", server_version="0", manager=manager
+        )
+
+    async def test_a_resource_reads_no_tab_of_the_shared_session(self) -> None:
+        transport = self.transport(shared=True)
+        self.assertEqual({r["uri"] for r in await transport._list_resources()}, {"browser://sessions"})
+        for resource in ("screenshot", "dom", "console", "network"):
+            self.assertIsNone(await transport._read_resource(f"browser://shared-1/{resource}"))
+
+    async def test_resources_are_listed_as_before_when_it_is_off(self) -> None:
+        listed = {r["uri"] for r in await self.transport(shared=False)._list_resources()}
+        self.assertIn("browser://shared-1/screenshot", listed)
 
 
 class ApprovalTabTests(unittest.IsolatedAsyncioTestCase):

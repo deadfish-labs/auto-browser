@@ -60,6 +60,9 @@ These tools are not served, because they act on the whole browser, or in the bac
 `fork_session`, `share_session`, `enable_shadow_browse`, `cdp_attach`, `set_viewport`, `stop_trace`, `save_auth_profile`,
 `save_auth_state`, agent runs, cron jobs that start one, and `harness.start_convergence`.
 
+The MCP resources of a session (`browser://<session>/screenshot`, `dom`, `console`, `network`) are not served either:
+a resource names no tab. Read a tab with the tools.
+
 ## The person
 
 A person uses the browser window as they would any other. Agents work in tabs behind it and do not take the keyboard.
@@ -80,12 +83,18 @@ a person with the takeover token, or with a credential listed in `API_ADMIN_OPER
 
 - Callers without a credential of their own in `API_BEARER_TOKENS` count as one agent, and can work in each other's
   tabs.
+- Agents that share one credential are one agent too: `in_use_by` shows the same name for all of them, and they
+  share that credential's request limit (`REQUEST_RATE_LIMIT_REQUESTS`).
+- A free tab is any agent's to take, a tab the person opened included: it can go to another page in it, or close it.
+  A person keeps a tab by taking it.
 - Agents share the logins. One agent can sign out a site for all of them, or change the cookies.
 - The controller does not know when a person clicks in a tab they have not taken. An agent working in that tab goes on.
 - Who has a tab, and which tabs are held, is kept in memory. A restart of the controller forgets it.
 - `ALLOWED_HOSTS` applies to every tab of the browser, the person's included: a page off the list is sent to a blank
-  one.
+  one. Its default allows `example.com` and this machine only, so set it before the first start: to every site the
+  person and the agents use, or to `*`. With `*` an agent can also open addresses of this machine and its network.
 - A window that a page opens can come to the front of the screen, as in any browser.
 - Downloads are listed for the whole session.
 - `POST /approvals/{id}/approve` needs only a bearer credential, as in any other session: an agent that can call the web
-  API can approve for itself. Give agents the MCP endpoint only where that matters.
+  API can approve for itself. Where that matters, give agents the MCP endpoint only, and a named credential that
+  `APPROVAL_REFUSE_SELF_APPROVAL_OPERATORS` lists: a person then approves with another credential.
