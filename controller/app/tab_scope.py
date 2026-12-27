@@ -46,6 +46,8 @@ class Tab:
     drawing: Any = None
     # The operator working in it, and when it last did (time.monotonic).
     holder: str | None = None
+    # An agent opened it, or a tab an agent had did: it is not the person's, also once it is released.
+    by_agent: bool = False
     used_at: float = 0.0
     # Why the tab is a person's for now; None while agents may use it.
     held: str | None = None

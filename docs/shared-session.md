@@ -67,6 +67,11 @@ a resource names no tab. Read a tab with the tools.
 
 A person uses the browser window as they would any other. Agents work in tabs behind it and do not take the keyboard.
 
+A tab that no agent has taken, and that no agent opened, is the person's. The controller does not judge it: it is
+never sent to a blank page, a window it opens is the person's too, and it does not stop an agent's tab from loading.
+That holds for the browser's own pages (`chrome://settings`) and for a blank or `data:` document as well. An agent
+that takes such a tab has it judged like its own from then on, so it cannot read a page that is on no list.
+
 `browser.request_human_takeover`, and a captcha the controller meets, hold one tab: its agent waits and the other tabs
 go on. The dashboard lists the tabs of the session with a button for each, **I take this tab** and **Give it back**. The
 API has the same:
@@ -90,9 +95,10 @@ a person with the takeover token, or with a credential listed in `API_ADMIN_OPER
 - Agents share the logins. One agent can sign out a site for all of them, or change the cookies.
 - The controller does not know when a person clicks in a tab they have not taken. An agent working in that tab goes on.
 - Who has a tab, and which tabs are held, is kept in memory. A restart of the controller forgets it.
-- `ALLOWED_HOSTS` applies to every tab of the browser, the person's included: a page off the list is sent to a blank
-  one. Its default allows `example.com` and this machine only, so set it before the first start: to every site the
-  person and the agents use, or to `*`. With `*` an agent can also open addresses of this machine and its network.
+- `ALLOWED_HOSTS` stops a navigation to a host off the list before it is sent, in every tab of the browser, the
+  person's included. Its default allows `example.com` and this machine only, so set it before the first start: to
+  every site the person and the agents use, or to `*`. With `*` an agent can also open addresses of this machine and
+  its network.
 - A window that a page opens can come to the front of the screen, as in any browser.
 - Downloads are listed for the whole session.
 - `POST /approvals/{id}/approve` needs only a bearer credential, as in any other session: an agent that can call the web

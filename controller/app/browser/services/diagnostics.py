@@ -201,6 +201,10 @@ class BrowserDiagnosticsService:
         that went through a refused hop, which only the context saw, taints it too (_claim_unframed_hops).
         """
         self.manager.page_provenance.opener_lookup_started(page)
+        if shared_mode(self.manager):
+            # Once its opener's "popup" event, if it has one, has run: a tab the person opened has no opener, and
+            # would wait for its verdict for good.
+            asyncio.get_running_loop().call_soon(self._leave_a_persons_page, page)
         self._claim_unframed_hops(session, page)
         self.attach_page_listeners(page, session)
         if self.manager.window_births.watching(session):
@@ -280,11 +284,23 @@ class BrowserDiagnosticsService:
                 kept.append(hop)
         session.unframed_hops = kept
 
+    def _persons(self, page: "Page") -> bool:
+        """Whether the page is the person's, in a shared session: it is not judged (SharedSessionService.persons)."""
+        return shared_mode(self.manager) and self.manager.shared.persons(page)
+
+    def _leave_a_persons_page(self, page: "Page") -> None:
+        if self._persons(page):
+            self.manager.page_provenance.opener_judged(page, opener_refused=False)
+
     def _on_popup(self, session: "BrowserSession", opener: "Page", popup: "Page") -> None:
         # The opener as it is when the popup opens: it can clear its own taint, or close,
         # before any later look at it, and the popup holds what it wrote either way.
         if shared_mode(self.manager):
             self.manager.shared.popup_opened(opener, popup)
+            if self._persons(popup):
+                # A window the person's own tab opened: theirs, whatever that tab is on.
+                self.manager.page_provenance.opener_judged(popup, opener_refused=False)
+                return
         births = self.manager.window_births
         if births.holds_refused(session):
             # The session's window-birth watcher is lost and not replaced yet: this window's birth was never
@@ -455,6 +471,9 @@ class BrowserDiagnosticsService:
         spawn_background_task(self.manager._handle_download(session, download, page_refused=page_refused))
 
     def _on_request_started(self, session: "BrowserSession", page: "Page", request: Any) -> None:
+        if self._persons(page):
+            self._started_refused[request] = False
+            return
         if _top_level_navigation(request):
             if self.manager._url_off_list(request.url):
                 # The commit that follows is the refused host's choice, whatever its URL (a redirect).
@@ -539,6 +558,8 @@ class BrowserDiagnosticsService:
         """
         if frame.parent_frame is not None:
             return
+        if self._persons(page):
+            return
         url_refused = self.manager._url_off_list(frame.url)
         session_refused = (
             not url_refused
@@ -570,6 +591,8 @@ class BrowserDiagnosticsService:
         async with session.lock:
             if self.manager.sessions.get(session.id) is not session:
                 logger.debug("session %s closed before its off-list navigation was corrected", session.id)
+                return
+            if self._persons(page):
                 return
             url = page.url
             if not (self.manager._url_off_list(url) or self.manager.page_provenance.needs_blank(page)):

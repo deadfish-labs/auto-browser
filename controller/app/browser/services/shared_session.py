@@ -231,6 +231,19 @@ class SharedSessionService:
         """A window a tab opened is its holder's, or its person's, as the tab is."""
         source, tab = self.tab_of(opener), self.tab_of(popup)
         tab.holder, tab.used_at, tab.held = source.holder, time.monotonic(), source.held
+        tab.by_agent = not self.persons(opener)
+
+    def persons(self, page: Any) -> bool:
+        """Whether the page is the person's: no agent has it, and none opened it.
+
+        Where the person goes is theirs. The controller does not judge such a page, never sends it to a blank one,
+        and does not count it against what the agents' tabs load: a tab the person opens has no opener to clear it,
+        and a browser's own pages (chrome://) are on no list. An agent that takes the tab has it judged from then on.
+        """
+        if not self.enabled:
+            return False
+        tab = self.tab_of(page)
+        return tab.holder is None and not tab.by_agent
 
     async def tabs(self, session: "BrowserSession") -> list[Tab]:
         """The session's open tabs, each with its id."""
@@ -249,7 +262,7 @@ class SharedSessionService:
         if before is not None and before is not tab:
             # The same tab, seen through a new connection to the browser.
             tab.holder, tab.used_at, tab.held = before.holder, before.used_at, before.held
-            tab.cleared_url = before.cleared_url
+            tab.cleared_url, tab.by_agent = before.cleared_url, before.by_agent
 
     def _in_use_by(self, tab: Tab) -> str | None:
         if tab.holder is None:
@@ -390,6 +403,7 @@ class SharedSessionService:
                     if page not in seen:
                         if await gates.target_id_of(page) == made["targetId"]:
                             self.manager.page_provenance.opened_by_controller(page)
+                            self.tab_of(page).by_agent = True
                             return page
                         seen.add(page)
                 await asyncio.sleep(0.05)
