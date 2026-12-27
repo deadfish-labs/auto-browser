@@ -11,6 +11,13 @@ All notable changes to auto-browser are documented here.
   the agent working in it until it is released or idle, and a person can take one tab while the others go on. Off by
   default. See `docs/shared-session.md`.
 
+### Fixed
+
+- **A shared session left the person's own tabs alone only until they opened one.** A tab the person opened while the
+  controller was attached was held for an opener's verdict that never came: a window it opened was sent to a blank
+  page, a browser page such as `chrome://version` was too, and while such a tab showed a blank or `data:` document no
+  agent's tab could load a page. A tab no agent has taken or opened is now the person's, and is not judged.
+
 ## [1.20.0] — 2026-12-18
 
 A minor release over 1.19.2. Removes the optional browser presentation overrides and adds `HUMAN_LIKE_INPUT` and `AGENT_IDENTITY` settings, along with site-specific metadata cleanups and controller dependency updates. Update the controller and browser-node images together; all packages move to `1.20.0`, with the client, LangChain, and MCP bridge packages changing only in version (and the MCP metapackage's matching `auto-browser-client>=1.20.0` floor).

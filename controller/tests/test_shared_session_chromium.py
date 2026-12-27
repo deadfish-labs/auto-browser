@@ -311,6 +311,51 @@ async def test_a_popup_is_its_openers(tmp_path: Path, site: str, profile: str) -
             assert popup is not None and popup["in_use_by"] == "alice"
 
 
+def _person_opens(stack: Stack, url: str) -> str:
+    """A tab the person opens, over no connection of ours: the id the browser gives it."""
+    request = urllib.request.Request(f"{stack.cdp}/json/new?{url}", method="PUT")
+    with urllib.request.urlopen(request, timeout=5) as answer:  # noqa: S310 - our own Chromium
+        return json.load(answer)["id"]
+
+
+async def _persons_page(stack: Stack, ending: str) -> Any:
+    session = await stack.manager.shared.ensure()
+    for _ in range(50):
+        page = next((page for page in session.context.pages if page.url.endswith(ending)), None)
+        if page is not None:
+            return page
+        await asyncio.sleep(0.1)
+    raise AssertionError(f"no tab on {ending}")
+
+
+async def test_the_persons_own_tabs_are_left_alone(tmp_path: Path, site: str, profile: str) -> None:
+    with _chromium(profile) as chromium:
+        async with _controller(tmp_path, chromium.url, site) as stack:
+            # A tab the person opens has no opener to judge it, and a window it opens is the person's too.
+            _person_opens(stack, f"{site}/person")
+            person = await _persons_page(stack, "/person")
+            await person.click("#pop")
+            popup = await _persons_page(stack, "/popup")
+            # One of the browser's own pages is on no list of hosts.
+            _person_opens(stack, "chrome://version")
+            own = await _persons_page(stack, "chrome://version/")
+            await asyncio.sleep(1.5)
+            assert popup.url.endswith("/popup") and own.url == "chrome://version/"
+            assert {tab["url"] for tab in stack.browser_tabs()} >= {f"{site}/popup", "chrome://version/"}
+
+            # Nor do they stop an agent's tab from loading, a blank or data: document of the person's included.
+            _person_opens(stack, "data:text/html,<title>note</title>")
+            await _persons_page(stack, "<title>note</title>")
+            tab = await stack.open("alice", "alice")
+            seen = await stack.call("alice", "observe", session_id=stack.manager.shared.session_id, tab_id=tab)
+            assert seen["title"] == "alice", seen
+
+            # An agent that takes a tab of the person's has it judged like its own: a browser page is not read.
+            listed = (await stack.rest("alice", "GET", "/tabs")).json()
+            taken = next(entry["tab_id"] for entry in listed if entry["url"].startswith("chrome://version"))
+            await stack.refused("alice", "observe", session_id=stack.manager.shared.session_id, tab_id=taken)
+
+
 async def test_an_approval_runs_only_in_the_tab_it_was_given_for(tmp_path: Path, site: str, profile: str) -> None:
     with _chromium(profile) as chromium:
         async with _controller(tmp_path, chromium.url, site) as stack:

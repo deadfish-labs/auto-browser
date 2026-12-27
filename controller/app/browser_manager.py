@@ -1056,6 +1056,7 @@ class BrowserManager:
         return any(
             page is not besides
             and not self.shared.being_opened(page)
+            and not self.shared.persons(page)
             and (self._url_off_list(page.url) or self.page_provenance.counts_for_its_session(page))
             for page in self.tabs.pages(session)
         )

@@ -285,6 +285,33 @@ class SettingsTests(unittest.TestCase):
                 Settings(**{**SHARED, **extra})
 
 
+class PersonsTabTests(SharedCase):
+    async def test_a_tab_no_agent_has_or_opened_is_the_persons(self) -> None:
+        first, second = self.pages
+        self.assertTrue(self.shared.persons(first))
+        tab = await self.use("alice", self.a)
+        self.assertFalse(self.shared.persons(first))
+        self.assertTrue(self.shared.persons(second))
+        # An agent that took the person's tab and released it leaves it the person's.
+        tab.holder = None
+        self.assertTrue(self.shared.persons(first))
+
+    async def test_a_tab_an_agent_opened_is_never_the_persons(self) -> None:
+        first, second = self.pages
+        self.shared.tab_of(first).by_agent = True
+        self.assertFalse(self.shared.persons(first))
+        # Nor is a window it opens, and a window the person's tab opens is the person's.
+        popup, persons_popup = Page("CCCCCCCCCCCCCCCC"), Page("DDDDDDDDDDDDDDDD")
+        self.shared.popup_opened(first, popup)
+        self.shared.popup_opened(second, persons_popup)
+        self.assertFalse(self.shared.persons(popup))
+        self.assertTrue(self.shared.persons(persons_popup))
+
+    def test_no_page_is_the_persons_when_it_is_off(self) -> None:
+        self.manager.settings.shared_session = False
+        self.assertFalse(self.shared.persons(self.pages[0]))
+
+
 class ToolTests(unittest.IsolatedAsyncioTestCase):
     def gateway(self, *, shared: bool, **selection: Any) -> McpToolGateway:
         directory = tempfile.TemporaryDirectory()
