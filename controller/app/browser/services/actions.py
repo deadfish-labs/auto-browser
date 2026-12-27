@@ -90,6 +90,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# The kinds REQUIRE_APPROVAL_FOR_ACTIONS=false lets through; "upload" and governed "write" are not among them.
+ACTION_APPROVAL_KINDS = frozenset({"post", "payment", "account_change", "destructive"})
 # A placed click the controller refused before its press: nothing was pressed.
 TARGET_MOVED = "target_moved"
 
@@ -1283,7 +1285,9 @@ class BrowserActionService:
         # An action whose target was read has each press read once more, at the pointer, against the kind
         # it runs approved for (click_target.refuse_press_not_asked_about).
         approved = approval.kind if approval is not None else None
-        presses = reading_presses(decision.action, label, approved) if reads_its_target else nullcontext()
+        # Not where no button asks: the press read only stops a press to ask for its approval.
+        read_presses = reads_its_target and self.manager.settings.require_approval_for_actions
+        presses = reading_presses(decision.action, label, approved) if read_presses else nullcontext()
         try:
             with action_witness_context(witness_context), presses:
                 # Uploads go through manager.upload, which checks and claims the
@@ -1521,7 +1525,7 @@ class BrowserActionService:
         if origin == "action":
             _refuse_unrunnable(decision)
         kind = approval_kind or self.approval_kind_for_decision(decision)
-        if kind is None:
+        if kind is None or (kind in ACTION_APPROVAL_KINDS and not self.manager.settings.require_approval_for_actions):
             return None
         if approval_id:
             return await self.manager.approvals.require_approved(
@@ -2520,7 +2524,7 @@ class BrowserActionService:
     def approval_kind_for_decision(self, decision: BrowserActionDecision) -> ApprovalKind | None:
         if decision.action == "upload":
             return "upload" if self.manager.settings.require_approval_for_uploads else None
-        if decision.risk_category in {"post", "payment", "account_change", "destructive"}:
+        if decision.risk_category in ACTION_APPROVAL_KINDS:
             return decision.risk_category
         return None
 
@@ -2536,7 +2540,7 @@ class BrowserActionService:
             return None
         if decision.action == "upload" or decision.risk_category == "upload":
             return "upload"
-        if decision.risk_category in {"post", "payment", "account_change", "destructive"}:
+        if decision.risk_category in ACTION_APPROVAL_KINDS:
             return decision.risk_category
         return "write"
 

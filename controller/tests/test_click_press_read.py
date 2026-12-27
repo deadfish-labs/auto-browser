@@ -151,6 +151,7 @@ async def test_classification_failure_stops_the_action(phase: str) -> None:
     manager = SimpleNamespace(
         get_session=AsyncMock(return_value=session),
         element_ids=SimpleNamespace(evaluate=AsyncMock(side_effect=reads)),
+        settings=SimpleNamespace(require_approval_for_actions=True),
     )
     service = BrowserActionService(manager)
     action = BrowserActionDecision(action="click", reason="Open help", risk_category="read", x=20, y=40)
